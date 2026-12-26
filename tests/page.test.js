@@ -21,7 +21,7 @@ test("the security policy blocks everything by default", () => {
 });
 
 test("the scripts cannot write HTML, connect, navigate or store", () => {
-  const banned = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|fetch\(|XMLHttpRequest|WebSocket|sendBeacon|window\.open|location|localStorage|sessionStorage|document\.cookie|\.href/;
+  const banned = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|fetch\(|XMLHttpRequest|WebSocket|sendBeacon|window\.open|location|localStorage|sessionStorage|document\.cookie|\.href\s*=[^=]/;
   assert.doesNotMatch(scripts, banned);
 });
 

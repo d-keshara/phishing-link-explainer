@@ -3,8 +3,7 @@
 // Every warning sign is in this file.
 // "strong" is a common trick with few honest uses. "check" is often normal, but worth a look.
 // find(link) returns a sentence about this link, or null when there is nothing to report.
-
-const DANGEROUS_SCHEMES = new Set(["blob", "data", "file", "javascript", "vbscript"]);
+// "reference" names a public standard or weakness list where the trick is described.
 
 const SHORTENERS = new Set([
   "bit.ly", "buff.ly", "cutt.ly", "goo.gl", "is.gd", "lnkd.in", "ow.ly", "rb.gy", "rebrand.ly",
@@ -21,6 +20,9 @@ const BRANDS = new Set([
 // Endings that look like the end of an address when they appear in the middle.
 const FAMILIAR_ENDINGS = new Set(["com", "gov", "lk", "net", "org"]);
 
+// Files that can run a program, or hide one inside.
+const PROGRAM_FILE = /\.(apk|bat|cmd|dmg|exe|hta|img|iso|jar|js|lnk|msi|ps1|scr|vbs)$/i;
+
 // Letters from other alphabets that look like English letters.
 const LOOKALIKES = {
   // Cyrillic
@@ -34,24 +36,32 @@ const LOOKALIKES = {
 
 const RULES = [
   {
+    id: "text-mismatch",
+    level: "strong",
+    title: "The message shows one address but the link opens another",
+    why: "The words of a link can say anything. Some newsletters do this to count clicks, but it is also one of the oldest tricks.",
+    find: findTextMismatch,
+  },
+  {
     id: "dangerous-scheme",
     level: "strong",
     title: "It can run code or open a file",
     why: "Links that start this way can carry their own content instead of opening a website. Honest messages do not need them.",
-    find: (link) => DANGEROUS_SCHEMES.has(link.scheme) ? `It starts with "${link.scheme}:".` : null,
+    find: (link) => CONTENT_SCHEMES.has(link.scheme) ? `It starts with "${link.scheme}:".` : null,
   },
   {
     id: "other-scheme",
     level: "check",
     title: "It is not a web link",
     why: "It may open another app, such as email, phone or messages. This tool only explains web links in detail.",
-    find: (link) => !link.isWeb && !DANGEROUS_SCHEMES.has(link.scheme) ? `It starts with "${link.scheme}:".` : null,
+    find: (link) => !link.isWeb && !CONTENT_SCHEMES.has(link.scheme) ? `It starts with "${link.scheme}:".` : null,
   },
   {
     id: "user-in-link",
     level: "strong",
     title: "There is a false address before an @ sign",
     why: "Browsers treat text before @ as a sign-in name. A trusted name can be placed there to hide the real address.",
+    reference: "RFC 3986, section 7.6",
     find: (link) => link.user ? `"${link.user}" is not where it goes. The real address is "${link.host}".` : null,
   },
   {
@@ -59,6 +69,7 @@ const RULES = [
     level: "strong",
     title: "It uses a number instead of a name",
     why: "Public websites normally use a name. A number hides who owns the site. It is normal only for your own router or office systems.",
+    reference: "RFC 3986, section 7.4",
     find: findIpAddress,
   },
   {
@@ -66,6 +77,7 @@ const RULES = [
     level: "strong",
     title: "It uses letters that look like other letters",
     why: "Two addresses can look the same to you and still be different sites.",
+    reference: "CWE-1007 and Unicode UTS #39",
     find: findLookalikes,
   },
   {
@@ -106,6 +118,20 @@ const RULES = [
     find: findBrandInDomain,
   },
   {
+    id: "near-brand",
+    level: "check",
+    title: "A name is one letter away from a well-known name",
+    why: "Imitation sites use small spelling mistakes that are easy to miss. It can also be an honest name that happens to be close.",
+    find: findNearBrand,
+  },
+  {
+    id: "program-file",
+    level: "check",
+    title: "It may download a program",
+    why: "Files of this type can run on your device. Get programs only from the maker's own site or an app store.",
+    find: findProgramFile,
+  },
+  {
     id: "short-link",
     level: "check",
     title: "It is a shortened link",
@@ -117,6 +143,7 @@ const RULES = [
     level: "check",
     title: "Another web address is hidden inside",
     why: "Some sites send visitors on to an address given in the link, so you may not stay on the first site.",
+    reference: "CWE-601",
     find: findRedirect,
   },
   {
@@ -138,15 +165,24 @@ const RULES = [
     level: "check",
     title: "The connection is not encrypted",
     why: "Do not type a password or card number on a page that uses http. An https link is not proof of an honest site either.",
+    reference: "CWE-319",
     find: (link) => link.scheme === "http" ? `It starts with "http:", not "https:".` : null,
   },
 ];
 
 function checkLink(link) {
   return RULES
-    .map(({ id, level, title, why, find }) => ({ id, level, title, why, detail: find(link) }))
+    .map(({ id, level, title, why, reference, find }) => ({ id, level, title, why, reference, detail: find(link) }))
     .filter((finding) => finding.detail)
     .sort((a, b) => (b.level === "strong") - (a.level === "strong"));
+}
+
+// link.shownText is set when the link came from HTML or Markdown.
+function findTextMismatch(link) {
+  if (!link.isWeb || !link.shownText) return null;
+  const shown = parseLink(link.shownText);
+  if (!shown.ok || !shown.isWeb || shown.domain === link.domain) return null;
+  return `You see "${link.shownText}", but it opens "${link.domain}".`;
 }
 
 function findIpAddress(link) {
@@ -215,35 +251,76 @@ function findManySubdomains(link) {
 }
 
 function findRedirect(link) {
+  const inside = findAddressInside(link);
+  return inside ? `It contains an address on "${new URL(inside).hostname}".` : null;
+}
+
+// Returns the first web address carried inside this link, if it belongs to another site.
+function findAddressInside(link) {
   if (!link.isWeb) return null;
   const { pathname, search, hash } = link.url;
-  const places = [pathname, ...new URLSearchParams(search).values(), ...new URLSearchParams(hash.slice(1)).values(), hash.slice(1)];
-  for (const place of places) {
-    const target = findAddressInside(decodeTwice(place), place === pathname);
-    const isSameSite = target === link.domain || target?.endsWith("." + link.domain);
-    if (target && !isSameSite) return `It contains an address on "${target}". You can paste that address here too.`;
+  const fragment = hash.slice(1);
+  const values = [...new URLSearchParams(search).values(), ...new URLSearchParams(fragment).values(), fragment];
+
+  for (const address of [readAddress(pathname, true), ...values.map((value) => readAddress(value))]) {
+    if (!address) continue;
+    const { hostname } = new URL(address);
+    if (hostname !== link.domain && !hostname.endsWith("." + link.domain)) return address;
   }
   return null;
 }
 
-// Returns the host of a web address found in the text, or null.
-function findAddressInside(text, isPath) {
-  const match = /https?:[\\/]{1,2}[^\s"'<>]+/i.exec(text) || (!isPath && /^[\\/]{2}[^\s"'<>]+/.exec(text));
-  if (!match) return null;
+// Addresses are often hidden by encoding: https%3A%2F%2F once, https%253A twice, or Base64.
+function readAddress(value, isPath = false) {
+  let text = value;
   try {
-    return new URL(match[0], "https://base.invalid").hostname;
+    // "http" in Base64 always starts with aHR0c. Some sites use "-" and "_" for "+" and "/".
+    if (/^aHR0c[\w+/-]+=*$/.test(text)) text = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+    for (let round = 0; round < 3; round++) {
+      const match = /https?:[\\/]{1,2}[^\s"'<>]+/i.exec(text) || (!isPath && /^[\\/]{2}[^\s"'<>]+/.exec(text));
+      if (match) return new URL(match[0], "https://base.invalid").href;
+      text = decodeURIComponent(text);
+    }
   } catch {
-    return null;
+    // Not a readable address: treat it as ordinary data.
   }
+  return null;
 }
 
-// Addresses are often encoded once or twice: https%3A%2F%2F or https%253A%252F%252F
-function decodeTwice(text) {
-  try {
-    return decodeURIComponent(decodeURIComponent(text));
-  } catch {
-    return text;
+function findProgramFile(link) {
+  if (!link.isWeb) return null;
+  const file = link.url.pathname.split("/").pop();
+  const match = PROGRAM_FILE.exec(file);
+  if (!match) return null;
+  const isDisguised = /\.(docx?|jpe?g|pdf|png|txt|xlsx?)\.\w+$/i.test(file);
+  return isDisguised
+    ? `"${file}" is made to look like a document, but it ends in "${match[0]}".`
+    : `The file "${file}" ends in "${match[0]}".`;
+}
+
+function findNearBrand(link) {
+  if (!link.name || BRANDS.has(link.name)) return null;
+  for (const word of [link.subdomain, link.name].join(".").split(/[.-]/)) {
+    if (BRANDS.has(word) || copiedBrand(word)) continue; // other rules report these
+    // Short names are skipped, because many honest words are one letter away from them.
+    const brand = [...BRANDS].find((name) => name.length >= 6 && isOneEditAway(word, name));
+    if (brand) return `"${word}" is one letter away from "${brand}".`;
   }
+  return null;
+}
+
+// True if one letter was added, removed, changed, or swapped with its neighbour.
+function isOneEditAway(a, b) {
+  if (a === b) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++; // the first difference
+  const restA = a.slice(i);
+  const restB = b.slice(i);
+  const isSwapped = restA.slice(0, 2) === restB[1] + restB[0] && restA.slice(2) === restB.slice(2);
+  return isSwapped
+    || restA.slice(1) === restB            // one letter added
+    || restA === restB.slice(1)            // one letter removed
+    || restA.slice(1) === restB.slice(1);  // one letter changed
 }
 
 // "pаypal" with a Cyrillic "а" -> "paypal". Accents are removed too: "é" -> "e".
@@ -261,5 +338,5 @@ function copiedBrand(word) {
 // Browsers skip this block. Node needs it to run the tests.
 if (typeof module !== "undefined") {
   Object.assign(globalThis, require("./parse.js"));
-  module.exports = { checkLink, RULES };
+  module.exports = { checkLink, findAddressInside, RULES };
 }

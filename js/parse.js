@@ -5,6 +5,9 @@
 
 const MAX_LENGTH = 10000;
 
+// Links that carry their own content instead of a web address.
+const CONTENT_SCHEMES = new Set(["blob", "data", "file", "javascript", "vbscript"]);
+
 // Characters that take no space or change the direction of text.
 const INVISIBLE = /[\u0000-\u001F\u007F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 
@@ -28,7 +31,7 @@ function parseLink(input) {
   // Browsers ignore tabs and line breaks inside a link, so "java<tab>script:" still works.
   const joined = text.replace(/[\t\r\n]/g, "");
   const scheme = findScheme(joined);
-  if (scheme && scheme !== "http" && scheme !== "https") return parseOther(scheme, joined);
+  if (CONTENT_SCHEMES.has(scheme)) return parseOther(scheme, joined);
 
   if (/\s/.test(text)) {
     return fail("There is a space or line break inside this text. Paste one link only, without other words.");
@@ -36,7 +39,7 @@ function parseLink(input) {
   if (!scheme && /^[^/\\@:?#]+@[^/\\@:?#]+$/.test(text)) {
     return fail("This looks like an email address, not a link.");
   }
-  return parseWeb(text, scheme);
+  return !scheme || scheme === "http" || scheme === "https" ? parseWeb(text, scheme) : parseOther(scheme, text);
 }
 
 function parseWeb(text, scheme) {
@@ -224,4 +227,4 @@ function nextBias(change, size, isFirst) {
 }
 
 // Browsers ignore this line. Node needs it to run the tests.
-if (typeof module !== "undefined") module.exports = { parseLink, splitHost, decodeLabel, showInvisible, codePoint };
+if (typeof module !== "undefined") module.exports = { CONTENT_SCHEMES, parseLink, splitHost, decodeLabel, showInvisible, codePoint };

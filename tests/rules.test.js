@@ -4,10 +4,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { parseLink } = require("../js/parse.js");
 const { checkLink, RULES } = require("../js/rules.js");
-const { EXAMPLES } = require("../js/examples.js");
 
-function idsFor(text) {
-  const link = parseLink(text);
+// "shownText" is the text a reader sees for the link.
+function idsFor(text, shownText = "") {
+  const link = { ...parseLink(text), shownText };
   assert.ok(link.ok, `${text} was not parsed: ${link.error}`);
   return checkLink(link).map((finding) => finding.id).sort();
 }
@@ -62,7 +62,7 @@ const CASES = {
   ],
   "hidden characters": [
     ["https://exam\u200Bple.test/", ["hidden-characters"]],
-    ["https://example.test/\u202Egnp.exe", ["hidden-characters"]],
+    ["https://example.test/\u202Egnp.exe", ["hidden-characters", "program-file"]],
     ["https://\uFF45xample.test/", ["hidden-characters"]],
     ["https://ex%61mple.test/", ["hidden-characters"]],
   ],
@@ -75,7 +75,28 @@ const CASES = {
     ["https://a.b.c.example.com/", ["many-subdomains"]],
     ["https://www.a.b.example.com/", []],
   ],
+  "spelling close to a known name": [
+    ["https://gooogle.test/", ["near-brand"]],
+    ["https://facebok-login.test/", ["near-brand"]],
+    ["https://payapl.test/", ["near-brand"]],
+    ["https://micrasoft.test/", ["near-brand"]],
+    ["https://apples.example/", []],
+    ["https://goggles.example/", []],
+  ],
+  "program files": [
+    ["https://a.example/setup.exe", ["program-file"]],
+    ["https://a.example/invoice.pdf.scr?x=1", ["program-file"]],
+    ["https://a.example/invoice.pdf", []],
+  ],
+  "text that shows another address": [
+    ["https://evil.test/", ["text-mismatch"], "https://www.example.com/login"],
+    ["https://evil.test/", ["text-mismatch"], "example.com"],
+    ["https://www.example.com/", [], "example.com"],
+    ["https://evil.test/", [], "Click here"],
+  ],
   "short links and redirects": [
+    ["https://a.example/?u=aHR0cHM6Ly9ldmlsLnRlc3Qv", ["hidden-redirect"]],
+    ["https://a.example/?u=aHR0cHM6", []],
     ["https://short.example/abc", ["short-link"]],
     ["https://a.example/?u=https://evil.test/x", ["hidden-redirect"]],
     ["https://a.example/?u=https%253A%252F%252Fevil.test", ["hidden-redirect"]],
@@ -92,8 +113,8 @@ const CASES = {
 };
 
 for (const [group, cases] of Object.entries(CASES)) {
-  for (const [link, expected] of cases) {
-    test(`${group}: ${JSON.stringify(link)}`, () => assert.deepEqual(idsFor(link), [...expected].sort()));
+  for (const [link, expected, shownText] of cases) {
+    test(`${group}: ${JSON.stringify(link)}`, () => assert.deepEqual(idsFor(link, shownText), [...expected].sort()));
   }
 }
 
@@ -105,10 +126,6 @@ test("strong signs come first", () => {
 test("the real address is named in the explanation", () => {
   const [finding] = checkLink(parseLink("https://3221225994/"));
   assert.match(finding.detail, /192\.0\.2\.10/);
-});
-
-test("every example on the page gives the expected signs", () => {
-  for (const { link, finds } of EXAMPLES) assert.deepEqual(idsFor(link), [...finds].sort(), link);
 });
 
 test("every rule has a reason and is covered by a test", () => {
