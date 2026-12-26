@@ -1,0 +1,11 @@
+{
+  "name": "phishing-link-explainer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Explains the warning signs in a link, without opening it",
+  "author": "Dhananjana Keshara (D. Kezara)",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}
